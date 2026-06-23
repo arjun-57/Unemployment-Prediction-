@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Unemployment Prediction Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&display=swap');
+    body {
+      font-family: 'Roboto', sans-serif;
+      background: #f0f4f8;
+      color: #333;
+      margin: 0;
+      padding: 20px;
+    }
+    h1, h2 {
+      color: #005f73;
+      margin-bottom: 0.5rem;
+      text-align: center;
+    }
+    .container {
+      max-width: 1000px;
+      background: white;
+      margin: 2rem auto;
+      padding: 2rem 3rem;
+      border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.1);
+    }
+    label {
+      font-weight: 700;
+      display: block;
+      margin: 1rem 0 0.5rem 0;
+    }
+    select, button {
+      font-size: 1.1rem;
+      padding: 0.5rem 1rem;
+      border-radius: 6px;
+      border: 1px solid #ccc;
+      width: 100%;
+      max-width: 300px;
+      margin-bottom: 1rem;
+      display: block;
+      transition: background-color 0.3s ease, border-color 0.3s ease;
+    }
+    select:focus, button:focus {
+      border-color: #008891;
+      outline: none;
+    }
+    button {
+      background-color: #008891;
+      color: white;
+      cursor: pointer;
+      border: none;
+    }
+    button:hover {
+      background-color: #005f73;
+    }
+    canvas {
+      margin-top: 2rem;
+    }
+    #eventsList {
+      margin-top: 40px;
+    }
+    #eventsList ul {
+      list-style-type: disc;
+      padding-left: 20px;
+    }
+    @media (max-width: 600px) {
+      .container {
+        padding: 1rem 1.5rem;
+      }
+      select, button {
+        max-width: 100%;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Unemployment Prediction Dashboard</h1>
+    <label for="countrySelect">Select Country</label>
+    <select id="countrySelect" aria-label="Select Country"></select>
+
+    <button onclick="fetchData()">Show Data</button>
+    <div id="modelMetrics" style="margin-top: 1rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem;">
+      <!-- Model metrics will be inserted here -->
+    </div>
+    <h2>Historical Unemployment Rate (1991-2021)</h2>
+    <canvas id="historicalChart"></canvas>
+
+    <h2>Predicted Unemployment Rate (2022-2041)</h2>
+    <canvas id="predictionChart"></canvas>
+
+    <div id="eventsList">
+      <h2>Major Events Impacting Unemployment</h2>
+      <ul id="eventsUl"></ul>
+    </div>
+  </div>
+  <script>
+    // Global variables for charts and DOM elements
+    let historicalChart = null;
+    let predictionChart = null;
+    const countrySelect = document.getElementById('countrySelect');
+    const historicalCtx = document.getElementById('historicalChart').getContext('2d');
+    const predictionCtx = document.getElementById('predictionChart').getContext('2d');
+    const eventsUl = document.getElementById('eventsUl');
+    const metricsDiv = document.getElementById('modelMetrics');
+
+    // Model configuration
+    const modelConfig = {
+      'synthetic': { color: '#ee6c4d', name: 'Synthetic Baseline' },
+      'svm': { color: '#2a9d8f', name: 'Support Vector Machine' },
+      'logistic': { color: '#e9c46a', name: 'Logistic Regression' },
+      'randomforest': { color: '#264653', name: 'Random Forest' }
+    };
+
+    // Populate country dropdown
+    function populateCountries(countries) {
+      countries.forEach(country => {
+        const option = document.createElement('option');
+        option.value = country;
+        option.textContent = country;
+        countrySelect.appendChild(option);
+      });
+    }
+
+    // Create a metric card for a model
+    function createMetricCard(modelData) {
+      if (!modelData || !modelData.model) return null;
+
+      const config = modelConfig[modelData.model];
+      if (!config) return null;
+
+      const card = document.createElement('div');
+      card.className = 'metric-card';
+
+      let cardContent = `
+        <h3 style="color:${config.color}">${config.name}</h3>
+      `;
+
+      if (modelData.metrics && modelData.metrics.accuracy !== undefined) {
+        const accuracy = modelData.metrics.accuracy;
+        const report = modelData.metrics.report || {};
+        cardContent += `
+          <p style="margin:0">Accuracy: ${(accuracy * 100).toFixed(1)}%</p>
+          <div style="font-size:0.9em;margin-top:0.5rem">
+            <strong>Class Performance:</strong><br>
+            Low: ${(report['0']?.f1_score * 100 || 0).toFixed(1)}% F1<br>
+            Medium: ${(report['1']?.f1_score * 100 || 0).toFixed(1)}% F1<br>
+            High: ${(report['2']?.f1_score * 100 || 0).toFixed(1)}% F1
+          </div>
+        `;
+      }
+
+      card.innerHTML = cardContent;
+      return card;
+    }
+
+    // Update historical chart
+    function updateHistoricalChart(data) {
+      if (historicalChart) {
+        historicalChart.destroy();
+      }
+
+      const years = Object.keys(data);
+      const rates = Object.values(data).map(v => parseFloat(v));
+
+      historicalChart = new Chart(historicalCtx, {
+        type: 'line',
+        data: {
+          labels: years,
+          datasets: [{
+            label: `Historical Unemployment Rate`,
+            data: rates,
+            borderColor: '#008891',
+            backgroundColor: 'rgba(0, 136, 145, 0.2)',
+            fill: true,
+            tension: 0.3,
+            pointRadius: 3,
+            pointHoverRadius: 6
+          }]
+        },
+        options: {
+          responsive: true,
+          scales: { 
+            y: { 
+              beginAtZero: true,
+              suggestedMax: 30,
+              title: {
+                display: true,
+                text: 'Unemployment Rate (%)'
+              }
+            }
+          },
+          plugins: {
+            legend: {
+              labels: { font: { size: 14 } }
+            }
+          }
+        }
+      });
+    }
+
+    // Update prediction chart
+    function updatePredictionChart(result) {
+      if (predictionChart) {
+        predictionChart.destroy();
+      }
+
+      const datasets = result.models
+        .filter(Boolean)
+        .map(modelData => {
+          if (!modelData?.predictions?.length) return null;
+
+          const config = modelConfig[modelData.model];
+          if (!config) return null;
+
+          return {
+            label: config.name,
+            data: modelData.predictions.map(p => ({
+              x: p.year,
+              y: p.predicted_unemployment,
+              class: result.class_mapping[p.predicted_class],
+              confidence: p.confidence
+            })),
+            borderColor: config.color,
+            backgroundColor: `${config.color}22`,
+            fill: false,
+            tension: 0.3,
+            pointRadius: 3,
+            pointHoverRadius: 6
+          };
+        })
+        .filter(Boolean);
+
+      predictionChart = new Chart(predictionCtx, {
+        type: 'line',
+        data: { datasets },
+        options: {
+          responsive: true,
+          scales: {
+            x: {
+              type: 'linear',
+              title: { display: true, text: 'Year' }
+            },
+            y: {
+              beginAtZero: true,
+              suggestedMax: 30,
+              title: { display: true, text: 'Unemployment Rate (%)' }
+            }
+          },
+          plugins: {
+            tooltip: {
+              callbacks: {
+                label: function(context) {
+                  const point = context.raw;
+                  let label = `${context.dataset.label}: ${point.y.toFixed(1)}%`;
+                  if (point.class) {
+                    label += ` (${point.class}`;
+                    if (point.confidence) {
+                      label += `, ${point.confidence}% confidence`;
+                    }
+                    label += ')';
+                  }
+                  return label;
+                }
+              }
+            },
+            legend: {
+              position: 'top',
+              labels: {
+                font: { size: 12 },
+                boxWidth: 15,
+                padding: 10
+              }
+            }
+          }
+        }
+      });
+    }
+
+    // Update events list
+    function updateEvents(obj) {
+      eventsUl.innerHTML = '';
+      const events = obj.events || [];
+      const doc = obj.event_doc || '';
+
+      // Filter and sort events
+      const significantEvents = events
+        .filter(ev => ev.events?.length > 0)
+        .sort((a, b) => a.year - b.year);
+
+      if (!significantEvents.length) {
+        eventsUl.innerHTML = '<li>No major events documented for this country.</li>';
+        return;
+      }
+
+      // Add events to the list
+      significantEvents.forEach(ev => {
+        const li = document.createElement('li');
+        li.innerHTML = `<strong>${ev.year}:</strong> ${ev.events.join('<br>')}`;
+        eventsUl.appendChild(li);
+      });
+
+      // Show historical events document
+      let docContainer = document.getElementById('eventDoc');
+      if (!docContainer) {
+        docContainer = document.createElement('div');
+        docContainer.id = 'eventDoc';
+        docContainer.style.cssText = `
+          margin-top: 1rem;
+          max-height: 220px;
+          overflow: auto;
+          padding: 0.5rem;
+          background: #fafafa;
+          border: 1px solid #eee;
+        `;
+        eventsUl.parentNode.appendChild(docContainer);
+      }
+
+      if (!doc) {
+        docContainer.innerHTML = '<em>No historical events document available.</em>';
+        return;
+      }
+
+      // Add expandable document view
+      const maxLen = 1000;
+      if (doc.length > maxLen) {
+        const short = doc.slice(0, maxLen);
+        docContainer.innerHTML = `
+          <div id="docShort">${short.replace(/\n/g, '<br>')}... </div>
+          <a href="#" id="toggleDoc">Show more</a>
+          <div id="docFull" style="display:none; margin-top:8px">${doc.replace(/\n/g, '<br>')}</div>
+        `;
+
+        document.getElementById('toggleDoc').addEventListener('click', function(e) {
+          e.preventDefault();
+          const full = document.getElementById('docFull');
+          const shortDiv = document.getElementById('docShort');
+          const showing = full.style.display === 'none';
+          
+          full.style.display = showing ? 'block' : 'none';
+          shortDiv.style.display = showing ? 'none' : 'block';
+          this.textContent = showing ? 'Show less' : 'Show more';
+        });
+      } else {
+        docContainer.innerHTML = doc.replace(/\n/g, '<br>');
+      }
+    }
+
+    // Main data fetching function
+    async function fetchData() {
+      const country = countrySelect.value;
+      if (!country) {
+        alert('Please select a country');
+        return;
+      }
+
+      try {
+        // Fetch historical data
+        const historicalResponse = await fetch(`/api/data/${country}`);
+        const historicalData = await historicalResponse.json();
+        updateHistoricalChart(historicalData);
+
+        // Fetch predictions
+        const predictResponse = await fetch(`/api/predict/${country}`);
+        const predictData = await predictResponse.json();
+        
+        // Update metrics
+        metricsDiv.innerHTML = '';
+        if (predictData.models) {
+          predictData.models.forEach(modelData => {
+            const card = createMetricCard(modelData);
+            if (card) metricsDiv.appendChild(card);
+          });
+        }
+        updatePredictionChart(predictData);
+
+        // Fetch events
+        const eventsResponse = await fetch(`/api/events/${country}`);
+        const eventsData = await eventsResponse.json();
+        updateEvents(eventsData);
+
+      } catch (error) {
+        console.error('Error fetching data:', error);
+        alert('Error fetching data. Please try again.');
+      }
+    }
+
+    // Initial country list fetch
+    fetch('/api/countries')
+      .then(res => res.json())
+      .then(populateCountries)
+      .catch(error => {
+        console.error('Error fetching countries:', error);
+        alert('Error loading countries. Please refresh the page.');
+      });
+  </script>
+</body>
+</html>
